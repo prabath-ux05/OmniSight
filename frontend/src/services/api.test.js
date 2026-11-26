@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   constructDemoUrl,
   getArtifactUrl,
+  getViewportScreenshotUrl,
   DEMO_STATES,
   DEMO_STATE_PARAMS,
   DEFAULT_DEMO_BASE_URL,
@@ -65,6 +66,22 @@ test('getArtifactUrl generates correct artifact endpoint path', () => {
 test('getArtifactUrl returns empty string when parameters missing', () => {
   assert.equal(getArtifactUrl('', 'before.png'), '');
   assert.equal(getArtifactUrl('run_123', ''), '');
+});
+
+test('getViewportScreenshotUrl generates correct endpoint path with explicit viewport query parameter', () => {
+  assert.equal(
+    getViewportScreenshotUrl('run_12345', 'desktop'),
+    '/api/v1/artifacts/run_12345/screenshot'
+  );
+  assert.equal(
+    getViewportScreenshotUrl('run_12345', 'mobile'),
+    '/api/v1/artifacts/run_12345/screenshot?viewport=mobile'
+  );
+  assert.equal(
+    getViewportScreenshotUrl('run_12345', 'tablet', 'after'),
+    '/api/v1/artifacts/run_12345/screenshot?viewport=tablet&stage=after'
+  );
+  assert.equal(getViewportScreenshotUrl(''), '');
 });
 
 test('repairRunFinding returns error when runId is missing', async () => {

@@ -72,6 +72,12 @@ export default function DefectHighlightOverlay({
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasError, setHasError] = useState(false);
 
+  // Reset loading and error states immediately whenever imageSrc changes
+  useEffect(() => {
+    setIsLoaded(false);
+    setHasError(false);
+  }, [imageSrc]);
+
   // Normalize findings list
   const findingList = Array.isArray(findings) ? findings : (findings ? [findings] : []);
 
@@ -146,6 +152,7 @@ export default function DefectHighlightOverlay({
         {imageSrc && !hasError ? (
           <div className="defect-image-container">
             <img
+              key={imageSrc}
               ref={imgRef}
               src={imageSrc}
               alt={alt}

@@ -64,9 +64,10 @@ def get_preview_status(
         )
 
     # Construct synthesized completed preview state from historical run
-    findings = run_store.get_findings(clean_id)
+    findings = run_store.get_findings(clean_id) or []
     defect_list = []
     for f in findings:
+        box = getattr(f, "bounding_box", None) or run_store._finding_boxes.get(f.finding_id)
         defect_list.append({
             "id": f.finding_id,
             "category": f.category,
@@ -74,10 +75,12 @@ def get_preview_status(
             "selector": f.selector,
             "description": f.description,
             "viewport": getattr(f, "viewport", "desktop") or "desktop",
-            "box": None,
+            "box": box,
         })
 
-    viewports = run_store._run_viewports.get(clean_id, ["desktop"])
+    viewports = getattr(run, "viewports", None) or run_store._run_viewports.get(clean_id, ["desktop"])
+    if not viewports:
+        viewports = ["desktop"]
     synthesized = {
         "run_id": clean_id,
         "url": run.url,

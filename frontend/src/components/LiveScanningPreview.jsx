@@ -23,10 +23,14 @@ export default function LiveScanningPreview({
   const [streamError, setStreamError] = useState(null);
   const [hoveredDefectId, setHoveredDefectId] = useState(null);
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  const [isImageLoading, setIsImageLoading] = useState(true);
 
   const eventSourceRef = useRef(null);
   const pollTimerRef = useRef(null);
   const isMountedRef = useRef(true);
+  const currentRunIdRef = useRef(null);
+  const fetchSeqRef = useRef(0);
 
   // Synchronize active viewport from run viewports or current preview state
   useEffect(() => {
@@ -58,11 +62,14 @@ export default function LiveScanningPreview({
     }
   }, []);
 
-  // Fetch initial/fallback snapshot
+  // Fetch initial/fallback snapshot scoped strictly to targetRunId
   const loadPreviewSnapshot = useCallback(async (targetRunId) => {
     if (!targetRunId) return;
+    const reqSeq = ++fetchSeqRef.current;
     const res = await fetchPreviewStatus(targetRunId);
-    if (!isMountedRef.current) return;
+    if (!isMountedRef.current || fetchSeqRef.current !== reqSeq || currentRunIdRef.current !== targetRunId) {
+      return;
+    }
 
     if (res.ok && res.data) {
       setPreviewState(res.data);
@@ -81,9 +88,9 @@ export default function LiveScanningPreview({
     setConnectionMode('polling');
 
     const poll = async () => {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || currentRunIdRef.current !== targetRunId) return;
       const res = await fetchPreviewStatus(targetRunId);
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || currentRunIdRef.current !== targetRunId) return;
 
       if (res.ok && res.data) {
         setPreviewState(res.data);
@@ -102,13 +109,23 @@ export default function LiveScanningPreview({
   // Connect to live SSE stream or load final snapshot
   useEffect(() => {
     isMountedRef.current = true;
+    currentRunIdRef.current = runId;
     cleanupConnection();
 
+    // Immediately clear stale previous preview state and image errors when switching runs
+    setPreviewState(null);
+    setImageError(false);
+    setIsImageLoading(true);
+    setStreamError(null);
+    setHoveredDefectId(null);
+
     if (!runId) {
-      setPreviewState(null);
       setConnectionMode('idle');
-      setStreamError(null);
       return;
+    }
+
+    if (run?.viewports && run.viewports.length > 0) {
+      setActiveViewport(run.viewports[0]);
     }
 
     // Load initial snapshot immediately
@@ -128,9 +145,10 @@ export default function LiveScanningPreview({
         setConnectionMode('sse');
 
         es.onmessage = (event) => {
-          if (!isMountedRef.current) return;
+          if (!isMountedRef.current || currentRunIdRef.current !== runId) return;
           try {
             const data = JSON.parse(event.data);
+            if (data.run_id && data.run_id !== currentRunIdRef.current) return;
             setPreviewState(data);
             if (data.viewport) {
               setActiveViewport(data.viewport);
@@ -146,7 +164,7 @@ export default function LiveScanningPreview({
         };
 
         es.onerror = () => {
-          if (!isMountedRef.current) return;
+          if (!isMountedRef.current || currentRunIdRef.current !== runId) return;
           // Gracefully fall back to polling on SSE connection failure
           cleanupConnection();
           startPollingFallback(runId);
@@ -162,25 +180,32 @@ export default function LiveScanningPreview({
       isMountedRef.current = false;
       cleanupConnection();
     };
-  }, [runId, isTerminal, cleanupConnection, loadPreviewSnapshot, startPollingFallback]);
+  }, [runId, isTerminal, run?.viewports, cleanupConnection, loadPreviewSnapshot, startPollingFallback]);
+
+  // Strictly enforce that previewState belongs to current runId to eliminate cross-run bleed
+  const isCurrentRunPreview = Boolean(previewState && previewState.run_id === runId);
 
   // Effective dimensions and telemetry
-  const effectiveStage = previewState?.stage || (isActive ? 'scrolling' : rawRunStatus || 'idle');
-  const progressPct = previewState?.progress !== undefined
+  const effectiveStage = (isCurrentRunPreview && previewState?.stage)
+    ? previewState.stage
+    : (isActive ? 'scrolling' : rawRunStatus || 'idle');
+  const progressPct = (isCurrentRunPreview && previewState?.progress !== undefined)
     ? previewState.progress
     : (rawRunStatus === 'completed' ? 100 : (isActive ? 45 : 0));
 
-  const scrollY = previewState?.scroll_y || 0;
-  const maxScrollY = previewState?.max_scroll_y || 0;
-  const scrollRatio = previewState?.scroll_ratio !== undefined
+  const scrollY = isCurrentRunPreview ? (previewState?.scroll_y || 0) : 0;
+  const maxScrollY = isCurrentRunPreview ? (previewState?.max_scroll_y || 0) : 0;
+  const scrollRatio = (isCurrentRunPreview && previewState?.scroll_ratio !== undefined)
     ? previewState.scroll_ratio
-    : (maxScrollY > 0 ? scrollY / maxScrollY : 0);
+    : (maxScrollY > 0 ? scrollY / maxScrollY : (rawRunStatus === 'completed' ? 1.0 : 0));
 
-  const vpWidth = previewState?.viewport_width || (activeViewport === 'desktop' ? 1280 : (activeViewport === 'tablet' ? 768 : 375));
-  const vpHeight = previewState?.viewport_height || (activeViewport === 'desktop' ? 800 : (activeViewport === 'tablet' ? 1024 : 667));
+  const vpWidth = (isCurrentRunPreview && previewState?.viewport_width)
+    || (activeViewport === 'desktop' ? 1280 : (activeViewport === 'tablet' ? 768 : 375));
+  const vpHeight = (isCurrentRunPreview && previewState?.viewport_height)
+    || (activeViewport === 'desktop' ? 800 : (activeViewport === 'tablet' ? 1024 : 667));
 
-  // Determine effective preview image
-  const liveBase64Frame = previewState?.frame_base64;
+  // Determine effective preview image: live base64 frame for active streaming, or persisted screenshot artifact
+  const liveBase64Frame = isCurrentRunPreview ? previewState?.frame_base64 : null;
   const fallbackArtifactUrl = runId ? getViewportScreenshotUrl(runId, activeViewport) : null;
   const previewImageSrc = liveBase64Frame || fallbackArtifactUrl;
 
@@ -189,8 +214,8 @@ export default function LiveScanningPreview({
     ? run.viewports
     : ['desktop'];
 
-  // Defect markers for current viewport
-  const rawDefects = previewState?.defects || [];
+  // Defect markers for current viewport (only if belongs to this run)
+  const rawDefects = isCurrentRunPreview ? (previewState?.defects || []) : [];
   const currentViewportDefects = rawDefects.filter((d) => {
     const dvp = String(d.viewport || 'desktop').toLowerCase();
     return dvp === activeViewport.toLowerCase();
@@ -319,13 +344,22 @@ export default function LiveScanningPreview({
 
             {/* Viewport Screen Content */}
             <div className="device-screen-container">
-              {previewImageSrc ? (
+              {previewImageSrc && !imageError ? (
                 <div className="preview-canvas-wrapper">
-                  {/* Real Browser Image Frame */}
+                  {/* Real Browser Image Frame - keyed by runId & activeViewport to unmount stale frame instantly */}
                   <img
+                    key={`${runId}-${activeViewport}-${previewImageSrc}`}
                     src={previewImageSrc}
-                    alt={`Live preview of ${run?.url || 'inspection target'} on ${activeViewport}`}
-                    className="preview-browser-frame-img"
+                    alt={`Inspection preview of ${run?.url || 'target'} on ${activeViewport}`}
+                    className={`preview-browser-frame-img ${isImageLoading && !liveBase64Frame ? 'image-loading-placeholder' : ''}`}
+                    onLoad={() => {
+                      setIsImageLoading(false);
+                      setImageError(false);
+                    }}
+                    onError={() => {
+                      setIsImageLoading(false);
+                      setImageError(true);
+                    }}
                   />
 
                   {/* Animated Synchronized Scanning Laser Line */}
@@ -421,6 +455,15 @@ export default function LiveScanningPreview({
                       <div className="error-screen-icon">✕</div>
                       <h3>Browser Navigation Failed</h3>
                       <p>{run?.error || previewState?.error || 'Unable to connect to target URL with Chromium.'}</p>
+                    </div>
+                  ) : imageError && isTerminal ? (
+                    <div className="preview-screen-standby preview-screen-artifact-missing">
+                      <div className="standby-logo">🖼️</div>
+                      <h3>Screenshot Artifact Not Found</h3>
+                      <p>
+                        No saved screenshot file exists on disk for run <code>{runId}</code> ({activeViewport} viewport).
+                        The run reached a terminal state without retaining local image files.
+                      </p>
                     </div>
                   ) : isActive ? (
                     <div className="preview-screen-connecting">

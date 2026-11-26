@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import InspectionHistoryTable from './InspectionHistoryTable';
+import DefectHighlightOverlay from './DefectHighlightOverlay';
 import {
   fetchRunFindings,
   exportInspectionHistoryCsv,
   exportInspectionHistoryPdf,
   exportRunReportCsv,
   exportRunReportPdf,
+  getViewportScreenshotUrl,
 } from '../services/api';
 
 /**
@@ -44,6 +46,8 @@ export default function HistoryPage({
   const [exportingRunCsvId, setExportingRunCsvId] = useState(null);
   const [exportingRunPdfId, setExportingRunPdfId] = useState(null);
   const [exportAlert, setExportAlert] = useState(null);
+  const [inspectorViewport, setInspectorViewport] = useState('desktop');
+  const [inspectorImageError, setInspectorImageError] = useState(false);
 
   const copyTimeoutRef = useRef(null);
   const pendingRequestsRef = useRef(new Set());
@@ -148,6 +152,16 @@ export default function HistoryPage({
       }));
     }
   }, [currentRun?.run_id, findings]);
+
+  // Synchronize inspector viewport and clear image error when selected run changes
+  useEffect(() => {
+    if (selectedHistoricalRun?.run_id) {
+      const vps = selectedHistoricalRun.viewports;
+      const initialVp = Array.isArray(vps) && vps.length > 0 ? vps[0] : 'desktop';
+      setInspectorViewport(initialVp);
+      setInspectorImageError(false);
+    }
+  }, [selectedHistoricalRun?.run_id]);
 
   // Fetch real findings for a run on demand with defensive error handling & conflict prevention
   const loadFindingsForRun = useCallback(async (runId) => {
@@ -648,6 +662,59 @@ export default function HistoryPage({
               <p className="inspector-error-text">{selectedHistoricalRun.error}</p>
             </div>
           )}
+
+          {/* Visual Evidence Screenshot Artifact for Selected Historical Run */}
+          <div className="inspector-screenshot-section" style={{ margin: '1.25rem 0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <h3 className="inspector-section-heading" style={{ margin: 0 }}>
+                Visual Evidence Screenshot ({inspectorViewport.toUpperCase()})
+              </h3>
+              <div className="preview-viewport-switcher" role="tablist" aria-label="Inspector Viewports">
+                {(selectedHistoricalRun.viewports && selectedHistoricalRun.viewports.length > 0
+                  ? selectedHistoricalRun.viewports
+                  : ['desktop']
+                ).map((vp) => (
+                  <button
+                    key={vp}
+                    type="button"
+                    role="tab"
+                    aria-selected={inspectorViewport === vp}
+                    className={`viewport-pill-btn ${inspectorViewport === vp ? 'active' : ''}`}
+                    onClick={() => {
+                      setInspectorViewport(vp);
+                      setInspectorImageError(false);
+                    }}
+                    title={`Preview ${vp.toUpperCase()} screenshot`}
+                  >
+                    {vp === 'desktop' && '💻 Desktop (1280×800)'}
+                    {vp === 'tablet' && '📱 Tablet (768×1024)'}
+                    {vp === 'mobile' && '📲 Mobile (375×667)'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="inspector-screenshot-stage" style={{ borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border-color, rgba(255,255,255,0.1))', background: 'rgba(0,0,0,0.25)', minHeight: '160px' }}>
+              {!inspectorImageError ? (
+                <DefectHighlightOverlay
+                  key={`${selectedHistoricalRun.run_id}-${inspectorViewport}`}
+                  imageSrc={getViewportScreenshotUrl(selectedHistoricalRun.run_id, inspectorViewport)}
+                  alt={`Screenshot artifact for run ${selectedHistoricalRun.run_id} (${inspectorViewport})`}
+                  findings={selectedRunFindings || []}
+                  viewport={inspectorViewport}
+                  stage="before"
+                />
+              ) : (
+                <div className="screenshot-fallback-box" style={{ padding: '2rem', textAlign: 'center' }}>
+                  <div className="fallback-icon" style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>🖼️</div>
+                  <h4 className="fallback-title">Screenshot Artifact Not Found</h4>
+                  <p className="fallback-description text-muted">
+                    No visual screenshot was preserved on disk for run <code>{selectedHistoricalRun.run_id}</code> ({inspectorViewport} viewport).
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
 
           {/* Findings List Preview for Selected Run */}
           <div className="inspector-findings-container">

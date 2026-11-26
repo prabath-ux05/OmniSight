@@ -167,6 +167,28 @@ def test_api_preview_endpoints_direct():
     assert hist_body["stage"] == "completed"
     assert hist_body["progress"] == 100
 
+    # 5. Verify historical findings defect bounding boxes are preserved
+    from backend.app.schemas.findings import FindingResponse, EvidenceReferences
+    test_finding = FindingResponse(
+        finding_id="f_box_test_01",
+        category="layout_overflow",
+        severity="high",
+        confidence=0.95,
+        description="Historical finding bounding box test",
+        selector="#header-title",
+        viewport="desktop",
+        evidence=EvidenceReferences(),
+        bounding_box={"x": 40, "y": 80, "width": 250, "height": 60},
+    )
+    run_store.set_findings(created_run.run_id, [test_finding])
+
+    resp_with_findings = get_preview_status(created_run.run_id)
+    assert resp_with_findings.status_code == 200
+    findings_body = json.loads(resp_with_findings.body)
+    assert len(findings_body["defects"]) == 1
+    assert findings_body["defects"][0]["id"] == "f_box_test_01"
+    assert findings_body["defects"][0]["box"] == {"x": 40, "y": 80, "width": 250, "height": 60}
+
 
 def test_api_get_preview_frame_and_headers():
     """Test get_preview_frame returns JPEG bytes and telemetry headers."""

@@ -20,12 +20,12 @@ export default function EvidenceSection({
   const [activeViewportPreview, setActiveViewportPreview] = useState(null);
 
   React.useEffect(() => {
+    setIsImageLoading(true);
+    setImageError(false);
     if (finding) {
       setActiveViewportPreview(finding.viewport || 'desktop');
-      setIsImageLoading(true);
-      setImageError(false);
     }
-  }, [finding?.finding_id, finding?.viewport]);
+  }, [runId, finding?.finding_id, finding?.viewport]);
 
   if (!finding) {
     return (
@@ -174,6 +174,7 @@ export default function EvidenceSection({
           <div className="evidence-preview-box">
             {accessibleScreenshotUrl && !imageError ? (
               <DefectHighlightOverlay
+                key={`${runId}-${effectiveViewport}-${screenshotFilename}`}
                 imageSrc={accessibleScreenshotUrl}
                 alt={`Screenshot artifact for run ${runId} - ${effectiveViewport}`}
                 findings={allFindings && allFindings.length > 0 ? allFindings : (finding ? [finding] : [])}

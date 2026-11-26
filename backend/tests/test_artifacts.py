@@ -182,3 +182,51 @@ def test_orchestrator_records_screenshot_and_dom_artifacts_in_database():
     types = {a.artifact_type for a in artifacts}
     assert "screenshot" in types
     assert "dom_snapshot" in types
+
+
+def test_artifacts_endpoint_falls_back_to_viewport_file_when_viewport_unspecified(tmp_path):
+    """Verify get_run_screenshot resolves before_desktop.png when viewport query parameter is omitted."""
+    test_run_id = "test_run_desktop_fallback"
+    run_dir = Path("artifacts") / test_run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        (run_dir / "before_desktop.png").write_bytes(b"\x89PNG\r\n\x1a\nfake_desktop_bytes")
+        # Call with viewport=None (what /screenshot without ?viewport sends)
+        res = get_run_screenshot(test_run_id, viewport=None)
+        assert res.status_code == 200
+        assert Path(res.path).name == "before_desktop.png"
+
+        # Call with explicit viewport="desktop"
+        res_desktop = get_run_screenshot(test_run_id, viewport="desktop")
+        assert res_desktop.status_code == 200
+        assert Path(res_desktop.path).name == "before_desktop.png"
+    finally:
+        import shutil
+        if run_dir.exists():
+            shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def test_artifacts_endpoint_finds_files_in_evidence_directory():
+    """Verify get_run_screenshot and get_artifact locate files in evidence/ directory as well as artifacts/."""
+    test_run_id = "test_run_evidence_dir"
+    ev_dir = Path("evidence") / test_run_id
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        (ev_dir / "before.png").write_bytes(b"\x89PNG\r\n\x1a\nfake_evidence_bytes")
+        (ev_dir / "dom.html").write_text("<p>Evidence DOM</p>", encoding="utf-8")
+
+        res_ss = get_run_screenshot(test_run_id)
+        assert res_ss.status_code == 200
+        assert Path(res_ss.path).name == "before.png"
+
+        res_dom = get_run_dom(test_run_id)
+        assert res_dom.status_code == 200
+        assert Path(res_dom.path).name == "dom.html"
+
+        res_art = get_artifact(test_run_id, "before.png")
+        assert res_art.status_code == 200
+        assert Path(res_art.path).name == "before.png"
+    finally:
+        import shutil
+        if ev_dir.exists():
+            shutil.rmtree(ev_dir, ignore_errors=True)
