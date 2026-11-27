@@ -362,6 +362,29 @@ export default function LiveScanningPreview({
                     }}
                   />
 
+                  {/* Failure Evidence Overlay Banner */}
+                  {rawRunStatus === 'failed' && (
+                    <div className="preview-failure-banner" role="status" style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      zIndex: 10,
+                      padding: '0.4rem 0.8rem',
+                      background: 'rgba(239, 68, 68, 0.88)',
+                      color: '#ffffff',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      backdropFilter: 'blur(4px)',
+                    }}>
+                      <span>⚠️ Inspection Failed ({run?.error || 'HTTP / Network Error'}) &bull; Captured Failure Evidence</span>
+                      <span style={{ fontSize: '0.75rem', opacity: 0.9 }}>Viewport: {activeViewport.toUpperCase()}</span>
+                    </div>
+                  )}
+
                   {/* Animated Synchronized Scanning Laser Line */}
                   {isActive && (
                     <div
@@ -455,6 +478,9 @@ export default function LiveScanningPreview({
                       <div className="error-screen-icon">✕</div>
                       <h3>Browser Navigation Failed</h3>
                       <p>{run?.error || previewState?.error || 'Unable to connect to target URL with Chromium.'}</p>
+                      <p className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.5rem' }}>
+                        No visual screenshot artifact is available on disk for run <code>{runId}</code> ({activeViewport} viewport).
+                      </p>
                     </div>
                   ) : imageError && isTerminal ? (
                     <div className="preview-screen-standby preview-screen-artifact-missing">

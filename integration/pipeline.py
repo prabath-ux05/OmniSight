@@ -446,6 +446,9 @@ def execute_inspection_flow(
             "status": getattr(nav_result, "status", "failed"),
             "console_errors": getattr(nav_result, "console_errors", []),
             "page_errors": getattr(nav_result, "page_errors", []),
+            "screenshot_path": getattr(nav_result, "screenshot_path", None),
+            "dom_snapshot_path": getattr(nav_result, "dom_snapshot_path", None),
+            "viewport_name": getattr(nav_result, "viewport_name", None) or viewport or "desktop",
         })
         return PipelineResult(request=req, success=False, metadata=failed_meta)
 
@@ -470,6 +473,9 @@ def execute_inspection_flow(
             "error": "Evidence validation failed: " + "; ".join(validation_errors),
             "run_id": actual_run_id,
             "validation_errors": validation_errors,
+            "screenshot_path": screenshot_path,
+            "dom_snapshot_path": dom_snapshot_path,
+            "viewport_name": getattr(nav_result, "viewport_name", None) or viewport or "desktop",
         })
         return PipelineResult(request=req, success=False, metadata=failed_meta)
 
@@ -501,7 +507,14 @@ def execute_inspection_flow(
     except Exception as exc:
         failed_meta = dict(metadata or {})
         err_msg = str(exc).strip() or f"{exc.__class__.__name__}: vision detection failed"
-        failed_meta.update({"error": err_msg, "run_id": actual_run_id, "url": target_url})
+        failed_meta.update({
+            "error": err_msg,
+            "run_id": actual_run_id,
+            "url": target_url,
+            "screenshot_path": screenshot_path,
+            "dom_snapshot_path": dom_snapshot_path,
+            "viewport_name": getattr(nav_result, "viewport_name", None) or viewport or "desktop",
+        })
         return PipelineResult(request=req, success=False, metadata=failed_meta)
 
     vp_name = getattr(nav_result, "viewport_name", None) or viewport or "desktop"

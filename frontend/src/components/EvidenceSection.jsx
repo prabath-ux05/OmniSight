@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { getArtifactUrl } from '../services/api';
+import { getArtifactUrl, getViewportScreenshotUrl, getRunDomUrl } from '../services/api';
 import RepairProposalWorkflow from './RepairProposalWorkflow';
 import DefectHighlightOverlay from './DefectHighlightOverlay';
 
@@ -27,7 +27,7 @@ export default function EvidenceSection({
     }
   }, [runId, finding?.finding_id, finding?.viewport]);
 
-  if (!finding) {
+  if (!finding && !runId) {
     return (
       <section className="card evidence-section">
         <div className="card-header">
@@ -42,10 +42,11 @@ export default function EvidenceSection({
     );
   }
 
-  const evidence = finding.evidence || {};
-  const isMock = finding.source === 'mock' || (finding.description && finding.description.includes('[MOCK]'));
-  const isEligible = finding.category === 'missing_visible_element';
-  const effectiveViewport = activeViewportPreview || finding.viewport || 'desktop';
+  const isFindingSelected = Boolean(finding);
+  const evidence = finding?.evidence || {};
+  const isMock = finding?.source === 'mock' || (finding?.description && finding?.description.includes('[MOCK]'));
+  const isEligible = finding?.category === 'missing_visible_element';
+  const effectiveViewport = activeViewportPreview || finding?.viewport || 'desktop';
 
   // Calculate real HTTP-accessible artifact URLs via backend /api/v1/artifacts
   // Extract basename whether path uses forward slash or backslash (Windows)
@@ -57,22 +58,22 @@ export default function EvidenceSection({
   };
 
   const getEffectiveScreenshotFilename = () => {
-    if (effectiveViewport === (finding.viewport || 'desktop')) {
+    if (finding && effectiveViewport === (finding.viewport || 'desktop')) {
       return extractFilename(evidence.screenshot_path, `before_${effectiveViewport}.png`);
     }
     return `before_${effectiveViewport}.png`;
   };
 
   const screenshotFilename = getEffectiveScreenshotFilename();
-  const domFilename = extractFilename(evidence.dom_snapshot_path, 'dom.html');
+  const domFilename = isFindingSelected ? extractFilename(evidence.dom_snapshot_path, 'dom.html') : 'dom.html';
 
   const accessibleScreenshotUrl = (runId && screenshotFilename)
     ? getArtifactUrl(runId, screenshotFilename)
-    : null;
+    : (runId ? getViewportScreenshotUrl(runId, effectiveViewport) : null);
 
-  const accessibleDomUrl = (runId && domFilename)
-    ? getArtifactUrl(runId, domFilename)
-    : null;
+  const accessibleDomUrl = runId
+    ? getRunDomUrl(runId, effectiveViewport)
+    : (runId && domFilename ? getArtifactUrl(runId, domFilename) : null);
 
   const handleCopy = (text) => {
     if (!text) return;
@@ -108,15 +109,23 @@ export default function EvidenceSection({
         <div>
           <h2 className="card-title">Evidence &amp; Artifact Details</h2>
           <p className="card-description">
-            Associated visual evidence for finding <code className="finding-id-highlight">{finding.finding_id}</code>
-            {finding.viewport && (
-              <> &bull; Viewport: <span className={`badge badge-viewport badge-viewport-${finding.viewport.toLowerCase()}`}>
-                {finding.viewport === 'mobile' ? '📲 Mobile (375x667)' : finding.viewport === 'tablet' ? '📱 Tablet (768x1024)' : '🖥️ Desktop (1280x800)'}
-              </span></>
+            {isFindingSelected ? (
+              <>
+                Associated visual evidence for finding <code className="finding-id-highlight">{finding.finding_id}</code>
+                {finding.viewport && (
+                  <> &bull; Viewport: <span className={`badge badge-viewport badge-viewport-${finding.viewport.toLowerCase()}`}>
+                    {finding.viewport === 'mobile' ? '📲 Mobile (375x667)' : finding.viewport === 'tablet' ? '📱 Tablet (768x1024)' : '🖥️ Desktop (1280x800)'}
+                  </span></>
+                )}
+              </>
+            ) : (
+              <>
+                Captured visual screenshot and DOM evidence for inspection run <code className="finding-id-highlight">{runId}</code>
+              </>
             )}
           </p>
         </div>
-        {onNavigateToRepair && (
+        {isFindingSelected && onNavigateToRepair && (
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -165,7 +174,7 @@ export default function EvidenceSection({
                   }}
                   title={`Preview ${vp.id} screenshot`}
                 >
-                  {vp.label} {finding.viewport === vp.id && '(finding)'}
+                  {vp.label} {finding?.viewport === vp.id && '(finding)'}
                 </button>
               ))}
             </div>
@@ -182,24 +191,27 @@ export default function EvidenceSection({
                 onSelectFinding={onSelectFinding}
                 viewport={effectiveViewport}
                 stage="before"
+                onError={() => setImageError(true)}
               />
             ) : (
               <div className="screenshot-fallback-box">
                 <div className="fallback-icon">🖼️</div>
-                <h4 className="fallback-title">Screenshot File Not Yet On Disk</h4>
+                <h4 className="fallback-title">Screenshot Artifact Not Available</h4>
                 <p className="fallback-description">
                   {evidence.screenshot_path ? (
                     <>
                       Expected at: <code>{evidence.screenshot_path}</code>
                       <br />
-                      The Browser Agent has not yet written this screenshot file to disk, or the file was cleared.
+                      The Browser Agent did not preserve this screenshot file on disk, or the file was cleared.
                     </>
                   ) : (
-                    'No screenshot artifact path was recorded for this finding.'
+                    `No visual screenshot artifact is present on disk for run '${runId}' (${effectiveViewport} viewport).`
                   )}
                 </p>
                 <span className="fallback-hint">
-                  Run the integrated Browser Agent pipeline to capture live viewport screenshots.
+                  {isFindingSelected
+                    ? 'Run the integrated Browser Agent pipeline to capture live viewport screenshots.'
+                    : 'Dispatched inspections preserve viewport screenshots when target website navigation succeeds or returns failure responses.'}
                 </span>
               </div>
             )}
@@ -213,7 +225,7 @@ export default function EvidenceSection({
             <div className="meta-row">
               <span className="meta-key">DOM Snapshot:</span>
               <div className="meta-val-with-action">
-                <code className="meta-val">{evidence.dom_snapshot_path || 'None recorded'}</code>
+                <code className="meta-val">{evidence.dom_snapshot_path || (runId ? `artifacts/${runId}/${domFilename}` : 'None recorded')}</code>
                 {accessibleDomUrl && (
                   <a
                     href={accessibleDomUrl}
@@ -228,63 +240,88 @@ export default function EvidenceSection({
               </div>
             </div>
 
-            <div className="meta-row">
-              <span className="meta-key">CSS / DOM Selector:</span>
-              <div className="meta-val-with-action">
-                <code className="meta-val">{finding.selector || 'Global layout scope'}</code>
-                {finding.selector && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-xs btn-copy-inline"
-                    onClick={() => handleCopy(finding.selector)}
-                    title="Copy selector to clipboard"
-                  >
-                    {copied ? '✓ Copied' : 'Copy'}
-                  </button>
-                )}
-              </div>
-            </div>
+            {isFindingSelected ? (
+              <>
+                <div className="meta-row">
+                  <span className="meta-key">CSS / DOM Selector:</span>
+                  <div className="meta-val-with-action">
+                    <code className="meta-val">{finding.selector || 'Global layout scope'}</code>
+                    {finding.selector && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs btn-copy-inline"
+                        onClick={() => handleCopy(finding.selector)}
+                        title="Copy selector to clipboard"
+                      >
+                        {copied ? '✓ Copied' : 'Copy'}
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-            {(finding.box_2d || finding.bounding_box || evidence.bounding_box) && (
-              <div className="meta-row">
-                <span className="meta-key">Affected Area (Box):</span>
-                <code className="meta-val">
-                  {JSON.stringify(finding.box_2d || finding.bounding_box || evidence.bounding_box)}
-                </code>
-              </div>
+                {(finding.box_2d || finding.bounding_box || evidence.bounding_box) && (
+                  <div className="meta-row">
+                    <span className="meta-key">Affected Area (Box):</span>
+                    <code className="meta-val">
+                      {JSON.stringify(finding.box_2d || finding.bounding_box || evidence.bounding_box)}
+                    </code>
+                  </div>
+                )}
+
+                <div className="meta-row">
+                  <span className="meta-key">Defect Category:</span>
+                  <span className="meta-val">{finding.category || 'N/A'}</span>
+                </div>
+
+                <div className="meta-row">
+                  <span className="meta-key">Confidence Score:</span>
+                  <span className="meta-val">
+                    {typeof finding.confidence === 'number'
+                      ? `${Math.round(finding.confidence * 100)}%`
+                      : 'Not provided'}
+                  </span>
+                </div>
+
+                <div className="meta-row">
+                  <span className="meta-key">Source Engine:</span>
+                  <span className="meta-val">
+                    {isMock ? (
+                      <span className="badge badge-source-mock">[MOCK] Test Fixture</span>
+                    ) : (
+                      <span>{finding.source ? `Engine: ${finding.source}` : 'DOM / Vision Detector'}</span>
+                    )}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="meta-row">
+                  <span className="meta-key">Inspection Scope:</span>
+                  <span className="meta-val">Full Page ({effectiveViewport.toUpperCase()})</span>
+                </div>
+                <div className="meta-row">
+                  <span className="meta-key">Findings Summary:</span>
+                  <span className="meta-val font-bold">
+                    {allFindings && allFindings.length > 0
+                      ? `${allFindings.length} defect finding(s) detected`
+                      : '0 defect findings recorded (clean inspection or navigation error)'}
+                  </span>
+                </div>
+                <div className="meta-row" style={{ marginTop: '0.5rem' }}>
+                  <p className="text-muted" style={{ fontSize: '0.85rem', margin: 0 }}>
+                    Viewing run-level visual and DOM evidence. Select any finding from the Defect Findings list to inspect its specific localized selector, element bounding boxes, and self-healing repair proposals.
+                  </p>
+                </div>
+              </>
             )}
-
-            <div className="meta-row">
-              <span className="meta-key">Defect Category:</span>
-              <span className="meta-val">{finding.category || 'N/A'}</span>
-            </div>
-
-            <div className="meta-row">
-              <span className="meta-key">Confidence Score:</span>
-              <span className="meta-val">
-                {typeof finding.confidence === 'number'
-                  ? `${Math.round(finding.confidence * 100)}%`
-                  : 'Not provided'}
-              </span>
-            </div>
-
-            <div className="meta-row">
-              <span className="meta-key">Source Engine:</span>
-              <span className="meta-val">
-                {isMock ? (
-                  <span className="badge badge-source-mock">[MOCK] Test Fixture</span>
-                ) : (
-                  <span>{finding.source ? `Engine: ${finding.source}` : 'DOM / Vision Detector'}</span>
-                )}
-              </span>
-            </div>
           </div>
         </div>
       </div>
 
       {/* ------------------------------------------------------------------ */}
-      {/* Self-Healing Locator Engine Section */}
+      {/* Self-Healing Locator Engine Section (when finding is selected) */}
       {/* ------------------------------------------------------------------ */}
+      {isFindingSelected && (
       <div className="repair-panel">
         <div className="repair-panel-header">
           <div>
@@ -560,6 +597,7 @@ export default function EvidenceSection({
           </div>
         )}
       </div>
+      )}
     </section>
   );
 }

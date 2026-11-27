@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import unquote
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
@@ -567,6 +568,46 @@ def get_run_artifacts(
             )
         check_run_access(run, current_user)
         artifacts = run_store.get_artifacts(clean_id)
+        if not artifacts:
+            # Check physical disk for unrecorded historical artifacts
+            discovered = False
+            for base in (Path("artifacts"), Path("evidence")):
+                run_dir = base / clean_id
+                if run_dir.is_dir():
+                    try:
+                        for item in run_dir.iterdir():
+                            if item.is_file():
+                                name = item.name.lower()
+                                if name.endswith(".png"):
+                                    art_type = "screenshot"
+                                    if "desktop" in name:
+                                        art_type = "screenshot_desktop"
+                                    elif "tablet" in name:
+                                        art_type = "screenshot_tablet"
+                                    elif "mobile" in name:
+                                        art_type = "screenshot_mobile"
+                                    try:
+                                        run_store.record_artifact(clean_id, art_type, str(item), content_type="image/png")
+                                        discovered = True
+                                    except Exception:
+                                        pass
+                                elif name.endswith(".html"):
+                                    art_type = "dom_snapshot"
+                                    if "desktop" in name:
+                                        art_type = "dom_snapshot_desktop"
+                                    elif "tablet" in name:
+                                        art_type = "dom_snapshot_tablet"
+                                    elif "mobile" in name:
+                                        art_type = "dom_snapshot_mobile"
+                                    try:
+                                        run_store.record_artifact(clean_id, art_type, str(item), content_type="text/html")
+                                        discovered = True
+                                    except Exception:
+                                        pass
+                    except Exception as scan_err:
+                        logger.debug("Failed scanning directory for historical artifacts (%s): %s", clean_id, str(scan_err))
+            if discovered:
+                artifacts = run_store.get_artifacts(clean_id)
     except DatabaseConnectionError as exc:
         logger.error("Failed to query artifacts in database: %s", str(exc))
         raise HTTPException(

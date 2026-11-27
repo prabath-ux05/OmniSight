@@ -8,7 +8,13 @@ import {
 import {
   getViewportScreenshotUrl,
   getArtifactUrl,
+  getRunDomUrl,
 } from '../services/api.js';
+import {
+  TARGET_URL_STORAGE_KEY,
+  getStoredTargetUrl,
+  persistTargetUrl,
+} from './urlPersistence.js';
 
 describe('OmniSight Run History Detail-View & State Scoping', () => {
   describe('Requirement 1 & 2: Navigation & URL Scoping for Historical Runs', () => {
@@ -140,6 +146,76 @@ describe('OmniSight Run History Detail-View & State Scoping', () => {
       assert.equal(getViewportScreenshotUrl(null), '');
       assert.equal(getArtifactUrl('', 'file.png'), '');
       assert.equal(getArtifactUrl('run_1', ''), '');
+      assert.equal(getRunDomUrl(''), '');
+      assert.equal(getRunDomUrl(null), '');
+    });
+  });
+
+  describe('Requirement 8: Failed Run & HTTP 403 Evidence URL Resolution', () => {
+    it('constructs immutable screenshot and DOM URLs for failed inspections like HTTP 403', () => {
+      const failedRunId = 'run_f85ffb75';
+
+      // Screenshot URL for failed run on desktop
+      const ssUrl = getViewportScreenshotUrl(failedRunId, 'desktop');
+      assert.equal(ssUrl, `/api/v1/artifacts/${failedRunId}/screenshot`);
+
+      // DOM snapshot URL for failed run on desktop
+      const domUrl = getRunDomUrl(failedRunId, 'desktop');
+      assert.equal(domUrl, `/api/v1/artifacts/${failedRunId}/dom`);
+
+      // DOM snapshot URL for failed run on tablet
+      const tabletDomUrl = getRunDomUrl(failedRunId, 'tablet');
+      assert.equal(tabletDomUrl, `/api/v1/artifacts/${failedRunId}/dom?viewport=tablet`);
+    });
+  });
+
+  describe('Requirement 9 & 10: Target Inspection URL Persistence & State Management', () => {
+    // Mock a lightweight localStorage container for test execution environment
+    const storageMap = new Map();
+    const mockLocalStorage = {
+      getItem: (k) => storageMap.get(k) || null,
+      setItem: (k, v) => storageMap.set(k, String(v)),
+      removeItem: (k) => storageMap.delete(k),
+      clear: () => storageMap.clear(),
+    };
+
+    it('persists and restores target URL across dashboard interactions', () => {
+      global.window = { localStorage: mockLocalStorage };
+
+      try {
+        // Initially empty, falls back to demo clean URL
+        const initialUrl = getStoredTargetUrl();
+        assert.ok(initialUrl.includes('index.html') || initialUrl.length > 0);
+
+        // User enters a custom target URL (e.g. AJIO or local test site)
+        const customUrl = 'https://www.ajio.com';
+        persistTargetUrl(customUrl);
+
+        assert.equal(mockLocalStorage.getItem(TARGET_URL_STORAGE_KEY), customUrl);
+        assert.equal(getStoredTargetUrl(), customUrl);
+
+        // Target URL remains intact after an inspection completes or fails
+        const urlAfterCompletion = getStoredTargetUrl();
+        assert.equal(urlAfterCompletion, customUrl);
+
+        // User updates URL to another site
+        const updatedUrl = 'http://127.0.0.1:8000/';
+        persistTargetUrl(updatedUrl);
+        assert.equal(getStoredTargetUrl(), updatedUrl);
+      } finally {
+        delete global.window;
+      }
+    });
+
+    it('gracefully handles missing or disabled localStorage environment', () => {
+      // With no global.window
+      const fallbackUrl = getStoredTargetUrl();
+      assert.ok(fallbackUrl.length > 0);
+
+      // Does not throw when persist is called with no window
+      assert.doesNotThrow(() => {
+        persistTargetUrl('https://example.com/test');
+      });
     });
   });
 });

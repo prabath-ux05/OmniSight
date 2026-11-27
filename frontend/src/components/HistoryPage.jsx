@@ -703,6 +703,7 @@ export default function HistoryPage({
                   findings={selectedRunFindings || []}
                   viewport={inspectorViewport}
                   stage="before"
+                  onError={() => setInspectorImageError(true)}
                 />
               ) : (
                 <div className="screenshot-fallback-box" style={{ padding: '2rem', textAlign: 'center' }}>

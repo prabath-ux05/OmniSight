@@ -65,6 +65,7 @@ export default function DefectHighlightOverlay({
   viewport = 'desktop',
   stage = 'before',
   showLegend = true,
+  onError = null,
 }) {
   const imgRef = useRef(null);
   const [naturalDim, setNaturalDim] = useState({ width: 0, height: 0 });
@@ -116,9 +117,12 @@ export default function DefectHighlightOverlay({
     setHasError(false);
   };
 
-  const handleImageError = () => {
+  const handleImageError = (e) => {
     setIsLoaded(false);
     setHasError(true);
+    if (typeof onError === 'function') {
+      onError(e);
+    }
   };
 
   const selectedFinding = relevantFindings.find((f) => f.finding_id === selectedFindingId);

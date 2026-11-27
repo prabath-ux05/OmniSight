@@ -428,12 +428,17 @@ test('fetchRunFindings appends viewport query parameter when specified', async (
   }
 });
 test('getViewportScreenshotUrl returns viewport-specific artifact endpoint', async () => {
-  const { getViewportScreenshotUrl } = await import('./api.js');
+  const { getViewportScreenshotUrl, getRunDomUrl } = await import('./api.js');
   assert.equal(getViewportScreenshotUrl('run_123', 'desktop'), '/api/v1/artifacts/run_123/screenshot');
   assert.equal(getViewportScreenshotUrl('run_123', 'mobile'), '/api/v1/artifacts/run_123/screenshot?viewport=mobile');
   assert.equal(getViewportScreenshotUrl('run_123', 'tablet'), '/api/v1/artifacts/run_123/screenshot?viewport=tablet');
   assert.equal(getViewportScreenshotUrl('run_123', 'desktop', 'after'), '/api/v1/artifacts/run_123/screenshot?stage=after');
   assert.equal(getViewportScreenshotUrl('run_123', 'mobile', 'after'), '/api/v1/artifacts/run_123/screenshot?viewport=mobile&stage=after');
+
+  assert.equal(getRunDomUrl('run_123'), '/api/v1/artifacts/run_123/dom');
+  assert.equal(getRunDomUrl('run_123', 'desktop'), '/api/v1/artifacts/run_123/dom');
+  assert.equal(getRunDomUrl('run_123', 'mobile'), '/api/v1/artifacts/run_123/dom?viewport=mobile');
+  assert.equal(getRunDomUrl('run_123', 'tablet'), '/api/v1/artifacts/run_123/dom?viewport=tablet');
 });
 
 test('approveProposal sends reviewer notes and revisit flag', async () => {

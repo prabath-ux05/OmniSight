@@ -143,6 +143,74 @@ def map_inspection_finding_to_response(
     )
 
 
+def record_run_evidence_artifacts(
+    run_id: str,
+    vp: str,
+    screenshot_file: Optional[str] = None,
+    dom_file: Optional[str] = None,
+    is_primary: bool = False,
+) -> tuple[Optional[str], Optional[str]]:
+    """Ensure generated screenshot and DOM snapshot artifacts are recorded in database storage."""
+    # Look up on disk if paths are not supplied or don't point to an existing file
+    if not screenshot_file or not Path(screenshot_file).is_file():
+        for base in (Path("artifacts"), Path("evidence")):
+            for candidate in (f"before_{vp}.png", "before.png", "screenshot.png"):
+                p = base / run_id / candidate
+                if p.is_file():
+                    screenshot_file = str(p)
+                    break
+            if screenshot_file and Path(screenshot_file).is_file():
+                break
+
+    if not dom_file or not Path(dom_file).is_file():
+        for base in (Path("artifacts"), Path("evidence")):
+            for candidate in (f"before_dom_{vp}.html", f"dom_{vp}.html", "dom.html", "before_dom.html"):
+                p = base / run_id / candidate
+                if p.is_file():
+                    dom_file = str(p)
+                    break
+            if dom_file and Path(dom_file).is_file():
+                break
+
+    if screenshot_file and Path(screenshot_file).is_file():
+        try:
+            run_store.record_artifact(
+                run_id=run_id,
+                artifact_type=f"screenshot_{vp}",
+                storage_path=screenshot_file,
+                content_type="image/png",
+            )
+            if is_primary:
+                run_store.record_artifact(
+                    run_id=run_id,
+                    artifact_type="screenshot",
+                    storage_path=screenshot_file,
+                    content_type="image/png",
+                )
+        except Exception as art_err:
+            logger.warning("Could not persist screenshot artifact record: %s", str(art_err))
+
+    if dom_file and Path(dom_file).is_file():
+        try:
+            run_store.record_artifact(
+                run_id=run_id,
+                artifact_type=f"dom_snapshot_{vp}",
+                storage_path=dom_file,
+                content_type="text/html",
+            )
+            if is_primary:
+                run_store.record_artifact(
+                    run_id=run_id,
+                    artifact_type="dom_snapshot",
+                    storage_path=dom_file,
+                    content_type="text/html",
+                )
+        except Exception as art_err:
+            logger.warning("Could not persist DOM snapshot artifact record: %s", str(art_err))
+
+    return screenshot_file, dom_file
+
+
 class RunOrchestrator:
     """Manages the full automated lifecycle of an OmniSight inspection run via integration pipeline."""
 
@@ -384,6 +452,8 @@ class RunOrchestrator:
                         error=None,
                     )
 
+                    is_first_viewport = (vp == target_viewports[0] or vp == "desktop")
+
                     try:
                         pipeline_result = execute_inspection_flow(
                             request=url,
@@ -395,6 +465,7 @@ class RunOrchestrator:
                     except Exception as exc:
                         error_msg = str(exc).strip() or f"{exc.__class__.__name__}: execution failed"
                         logger.exception("Run %s failed during pipeline execution (%s): %s", run_id, vp, error_msg)
+                        record_run_evidence_artifacts(run_id, vp, is_primary=is_first_viewport)
                         run_store.update_run(
                             run_id,
                             status="failed",
@@ -408,6 +479,17 @@ class RunOrchestrator:
                             message=f"Inspection pipeline error: {error_msg}",
                         )
                         return
+
+                    # Record generated evidence artifacts in database regardless of inspection success/failure
+                    ss_candidate = pipeline_result.metadata.get("screenshot_path")
+                    dom_candidate = pipeline_result.metadata.get("dom_snapshot_path")
+                    screenshot_file, dom_file = record_run_evidence_artifacts(
+                        run_id=run_id,
+                        vp=vp,
+                        screenshot_file=ss_candidate,
+                        dom_file=dom_candidate,
+                        is_primary=is_first_viewport,
+                    )
 
                     if not pipeline_result.success:
                         raw_err = pipeline_result.metadata.get("error")
@@ -426,45 +508,6 @@ class RunOrchestrator:
                             message=error_msg,
                         )
                         return
-
-                    # Record generated evidence artifacts in database
-                    screenshot_file = pipeline_result.metadata.get("screenshot_path")
-                    dom_file = pipeline_result.metadata.get("dom_snapshot_path")
-                    if screenshot_file and Path(screenshot_file).is_file():
-                        try:
-                            run_store.record_artifact(
-                                run_id=run_id,
-                                artifact_type=f"screenshot_{vp}",
-                                storage_path=screenshot_file,
-                                content_type="image/png",
-                            )
-                            if vp == target_viewports[0] or vp == "desktop":
-                                run_store.record_artifact(
-                                    run_id=run_id,
-                                    artifact_type="screenshot",
-                                    storage_path=screenshot_file,
-                                    content_type="image/png",
-                                )
-                        except Exception as art_err:
-                            logger.warning("Could not persist screenshot artifact record: %s", str(art_err))
-
-                    if dom_file and Path(dom_file).is_file():
-                        try:
-                            run_store.record_artifact(
-                                run_id=run_id,
-                                artifact_type=f"dom_snapshot_{vp}",
-                                storage_path=dom_file,
-                                content_type="text/html",
-                            )
-                            if vp == target_viewports[0] or vp == "desktop":
-                                run_store.record_artifact(
-                                    run_id=run_id,
-                                    artifact_type="dom_snapshot",
-                                    storage_path=dom_file,
-                                    content_type="text/html",
-                                )
-                        except Exception as art_err:
-                            logger.warning("Could not persist DOM snapshot artifact record: %s", str(art_err))
 
                     default_evidence = EvidenceReferences(
                         screenshot_path=screenshot_file,

@@ -7,7 +7,7 @@
 
 const RAW_BASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || '';
 // Strip trailing slashes for predictable endpoint concatenation
-const API_BASE_URL = RAW_BASE_URL.replace(/\/+$/, '');
+export const API_BASE_URL = RAW_BASE_URL.replace(/\/+$/, '');
 
 export const DEFAULT_DEMO_BASE_URL = 'http://127.0.0.1:8080/index.html';
 
@@ -297,6 +297,24 @@ export function getViewportScreenshotUrl(runId, viewport = 'desktop', stage = 'b
   if (stg !== 'before') params.set('stage', stg);
   const qs = params.toString() ? `?${params.toString()}` : '';
   return `${API_BASE_URL}/api/v1/artifacts/${cleanRun}/screenshot${qs}`;
+}
+
+/**
+ * Returns the accessible HTTP URL for a run's HTML DOM snapshot.
+ *
+ * @param {string} runId
+ * @param {string} [viewport] - optional viewport filter ('desktop', 'tablet', 'mobile')
+ * @returns {string} Accessible DOM snapshot URL
+ */
+export function getRunDomUrl(runId, viewport = null) {
+  if (!runId) return '';
+  const cleanRun = encodeURIComponent(runId.trim());
+  const params = new URLSearchParams();
+  if (viewport && viewport.toLowerCase() !== 'desktop') {
+    params.set('viewport', viewport.toLowerCase());
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return `${API_BASE_URL}/api/v1/artifacts/${cleanRun}/dom${qs}`;
 }
 
 /**

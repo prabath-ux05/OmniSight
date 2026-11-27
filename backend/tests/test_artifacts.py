@@ -230,3 +230,110 @@ def test_artifacts_endpoint_finds_files_in_evidence_directory():
         import shutil
         if ev_dir.exists():
             shutil.rmtree(ev_dir, ignore_errors=True)
+
+
+def test_orchestrator_records_artifacts_on_http_403_and_failed_runs():
+    """Verify failed inspections (e.g. HTTP 403) preserve and record screenshot and DOM artifacts."""
+    run = run_store.create(RunCreateRequest(url="https://example.com/blocked-page"))
+    run_dir = Path("artifacts") / run.run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    ss_path = str(run_dir / "before_desktop.png")
+    dom_path = str(run_dir / "before_dom_desktop.html")
+    Path(ss_path).write_bytes(b"\x89PNG\r\n\x1a\nfake_403_access_denied_screenshot")
+    Path(dom_path).write_text("<html><body><h1>403 Forbidden</h1></body></html>", encoding="utf-8")
+
+    mock_failed_nav = NavigationResult(
+        run_id=run.run_id,
+        url=run.url,
+        page_title="403 Forbidden - Access Denied",
+        captured_at="2026-11-26T12:00:00Z",
+        viewport={"width": 1280, "height": 800},
+        screenshot_path=ss_path,
+        dom_snapshot_path=dom_path,
+        status="failed",
+        error="HTTP error: 403",
+        response_status=403,
+    )
+
+    try:
+        with patch("navigation.navigator.BrowserNavigator.navigate", return_value=mock_failed_nav):
+            run_orchestrator.execute_run(run.run_id, run.url)
+
+        # Run state must be failed
+        updated_run = run_store.get(run.run_id)
+        assert updated_run.status == "failed"
+        assert "403" in (updated_run.error or "")
+
+        # Screenshot and DOM artifacts must be recorded and accessible
+        artifacts = run_store.get_artifacts(run.run_id)
+        assert artifacts is not None
+        assert len(artifacts) >= 2
+
+        types = {a.artifact_type for a in artifacts}
+        assert "screenshot" in types or "screenshot_desktop" in types
+        assert "dom_snapshot" in types or "dom_snapshot_desktop" in types
+
+        # Direct artifact retrieval endpoint must successfully stream the failure screenshot
+        res_ss = get_run_screenshot(run.run_id, viewport="desktop")
+        assert res_ss.status_code == 200
+        assert res_ss.media_type == "image/png"
+
+        res_dom = get_run_dom(run.run_id, viewport="desktop")
+        assert res_dom.status_code == 200
+        assert res_dom.media_type == "text/html"
+    finally:
+        import shutil
+        if run_dir.exists():
+            shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def test_artifacts_endpoint_resolves_filename_aliases():
+    """Verify get_artifact resolves between before.png and before_desktop.png, and dom.html and before_dom_desktop.html."""
+    test_run_id = "test_run_aliases_123"
+    run_dir = Path("artifacts") / test_run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        (run_dir / "before.png").write_bytes(b"\x89PNG\r\n\x1a\naliased_screenshot")
+        (run_dir / "before_dom_desktop.html").write_text("<p>Aliased DOM</p>", encoding="utf-8")
+
+        # Request before_desktop.png when only before.png exists
+        res_ss = get_artifact(test_run_id, "before_desktop.png")
+        assert res_ss.status_code == 200
+        assert res_ss.media_type == "image/png"
+
+        # Request dom.html when only before_dom_desktop.html exists
+        res_dom = get_artifact(test_run_id, "dom.html")
+        assert res_dom.status_code == 200
+        assert res_dom.media_type == "text/html"
+    finally:
+        import shutil
+        if run_dir.exists():
+            shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def test_get_run_artifacts_discovers_unrecorded_disk_files():
+    """Verify get_run_artifacts scans and auto-registers pre-existing disk artifacts."""
+    run = run_store.create(RunCreateRequest(url="https://example.com/disk-discovery"))
+    run_dir = Path("artifacts") / run.run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        (run_dir / "before_desktop.png").write_bytes(b"\x89PNG\r\n\x1a\npre_existing_disk_image")
+        (run_dir / "dom.html").write_text("<p>Pre-existing disk dom</p>", encoding="utf-8")
+
+        # Initially no database artifacts
+        db_arts_initial = run_store.get_artifacts(run.run_id)
+        assert db_arts_initial == []
+
+        # Calling the API endpoint triggers disk discovery
+        status_code, data = asyncio.run(dispatch_asgi_get(f"/api/v1/runs/{run.run_id}/artifacts"))
+        assert status_code == 200
+        assert isinstance(data, list)
+        assert len(data) >= 2
+
+        fnames = {Path(item["storage_path"]).name for item in data}
+        assert "before_desktop.png" in fnames
+        assert "dom.html" in fnames
+    finally:
+        import shutil
+        if run_dir.exists():
+            shutil.rmtree(run_dir, ignore_errors=True)

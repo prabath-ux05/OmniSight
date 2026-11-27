@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
 import { constructDemoUrl } from '../services/api';
+import {
+  TARGET_URL_STORAGE_KEY,
+  getStoredTargetUrl,
+  persistTargetUrl,
+} from '../utils/urlPersistence';
+
+export { TARGET_URL_STORAGE_KEY, getStoredTargetUrl, persistTargetUrl };
 
 const VIEWPORT_OPTIONS = [
   { id: 'desktop', label: '🖥️ Desktop', desc: '1280x800 Chromium Desktop' },
@@ -7,8 +14,8 @@ const VIEWPORT_OPTIONS = [
   { id: 'mobile', label: '📲 Mobile', desc: '375x667 iPhone Touch Emulation' },
 ];
 
-export default function InspectionForm({ onSubmit, isLoading }) {
-  const [url, setUrl] = useState(() => constructDemoUrl('', 'clean'));
+export default function InspectionForm({ onSubmit, isLoading, initialUrl = null }) {
+  const [url, setUrl] = useState(() => (initialUrl && initialUrl.trim()) ? initialUrl.trim() : getStoredTargetUrl());
   const [selectedViewports, setSelectedViewports] = useState(['desktop']);
   const [validationError, setValidationError] = useState('');
 
@@ -38,11 +45,13 @@ export default function InspectionForm({ onSubmit, isLoading }) {
       return;
     }
     setValidationError('');
+    persistTargetUrl(trimmed);
     onSubmit(trimmed, selectedViewports);
   };
 
   const handlePreset = (presetUrl) => {
     setUrl(presetUrl);
+    persistTargetUrl(presetUrl);
     setValidationError('');
   };
 
@@ -93,7 +102,9 @@ export default function InspectionForm({ onSubmit, isLoading }) {
               placeholder="https://example.com or http://127.0.0.1:8080/index.html"
               value={url}
               onChange={(e) => {
-                setUrl(e.target.value);
+                const newVal = e.target.value;
+                setUrl(newVal);
+                persistTargetUrl(newVal);
                 if (validationError) setValidationError('');
               }}
               disabled={isLoading}
