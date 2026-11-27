@@ -19,11 +19,11 @@ import struct
 
 from navigation.url_validator import validate_run_id
 
-DEFAULT_MAX_SCREENSHOT_HEIGHT = 4000
+DEFAULT_MAX_SCREENSHOT_HEIGHT = 2400
 
 
 def get_max_screenshot_height() -> int:
-    """Retrieve maximum allowed screenshot height from environment or default (4000px).
+    """Retrieve maximum allowed screenshot height from environment or default (2400px).
 
     A value of 0 disables height capping (unlimited).
     """

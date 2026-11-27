@@ -15,6 +15,7 @@ Responsibilities:
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import sys
 import asyncio
@@ -40,7 +41,32 @@ DEFAULT_CHROMIUM_ARGS = [
     "--disable-gpu",
     "--disable-software-rasterizer",
     "--no-zygote",
+    "--disable-extensions",
+    "--mute-audio",
+    "--no-first-run",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disk-cache-size=33554432",
+    "--js-flags=--max-old-space-size=256",
 ]
+
+DEFAULT_V8_MAX_OLD_SPACE_SIZE_MB = 256
+
+
+def get_default_chromium_args() -> list[str]:
+    """Retrieve default Chromium launch arguments with optional environment overrides."""
+    args = list(DEFAULT_CHROMIUM_ARGS)
+    env_v8 = os.getenv("CHROMIUM_MAX_OLD_SPACE_SIZE_MB")
+    if env_v8 is not None:
+        try:
+            v8_mb = int(env_v8.strip())
+        except ValueError:
+            v8_mb = DEFAULT_V8_MAX_OLD_SPACE_SIZE_MB
+        # Remove any existing --js-flags
+        args = [a for a in args if not a.startswith("--js-flags")]
+        if v8_mb > 0:
+            args.append(f"--js-flags=--max-old-space-size={v8_mb}")
+    return args
 
 
 VIEWPORT_PRESETS = {
@@ -97,10 +123,12 @@ class BrowserNavigator:
         timeout_ms: int = 30000,
         headless: bool = True,
         launch_args: Optional[list[str]] = None,
+        block_media: bool = True,
     ):
         self.timeout_ms = timeout_ms
         self.headless = headless
-        self.launch_args = list(launch_args if launch_args is not None else DEFAULT_CHROMIUM_ARGS)
+        self.launch_args = list(launch_args if launch_args is not None else get_default_chromium_args())
+        self.block_media = block_media
         self._playwright = None
         self._browser = None
         self._managed_session = False
@@ -403,6 +431,22 @@ class BrowserNavigator:
                             "height": preset["height"],
                         }
                     )
+
+                # Route interception: abort non-essential media resources (video/audio) to save memory
+                if self.block_media:
+                    def _handle_media_route(route):
+                        try:
+                            if route.request.resource_type == "media":
+                                route.abort()
+                            else:
+                                route.continue_()
+                        except Exception:
+                            pass
+
+                    try:
+                        page.route("**/*", _handle_media_route)
+                    except Exception:
+                        pass
 
                 # Browser Console Errors
                 page.on(

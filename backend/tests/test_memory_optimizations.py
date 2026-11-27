@@ -22,8 +22,10 @@ from backend.app.services.preview_service import LivePreviewService, preview_ser
 from backend.app.services.run_store import run_store
 from navigation.navigator import (
     DEFAULT_CHROMIUM_ARGS,
+    DEFAULT_V8_MAX_OLD_SPACE_SIZE_MB,
     BrowserNavigator,
     NavigationResult,
+    get_default_chromium_args,
 )
 from screenshots.screenshot_manager import (
     DEFAULT_MAX_SCREENSHOT_HEIGHT,
@@ -72,6 +74,113 @@ def test_default_chromium_args_contains_container_safe_flags():
     assert "--disable-gpu" in DEFAULT_CHROMIUM_ARGS
     assert "--disable-software-rasterizer" in DEFAULT_CHROMIUM_ARGS
     assert "--no-zygote" in DEFAULT_CHROMIUM_ARGS
+    assert "--disable-extensions" in DEFAULT_CHROMIUM_ARGS
+    assert "--mute-audio" in DEFAULT_CHROMIUM_ARGS
+    assert "--no-first-run" in DEFAULT_CHROMIUM_ARGS
+    assert "--disable-background-networking" in DEFAULT_CHROMIUM_ARGS
+    assert "--disable-component-update" in DEFAULT_CHROMIUM_ARGS
+    assert "--disk-cache-size=33554432" in DEFAULT_CHROMIUM_ARGS
+    assert "--js-flags=--max-old-space-size=256" in DEFAULT_CHROMIUM_ARGS
+
+
+def test_get_default_chromium_args_env_override(monkeypatch):
+    """Verify CHROMIUM_MAX_OLD_SPACE_SIZE_MB environment variable customizes V8 heap limit."""
+    # Default when unset
+    monkeypatch.delenv("CHROMIUM_MAX_OLD_SPACE_SIZE_MB", raising=False)
+    args = get_default_chromium_args()
+    assert "--js-flags=--max-old-space-size=256" in args
+
+    # Custom positive limit
+    monkeypatch.setenv("CHROMIUM_MAX_OLD_SPACE_SIZE_MB", "512")
+    args512 = get_default_chromium_args()
+    assert "--js-flags=--max-old-space-size=512" in args512
+    assert "--js-flags=--max-old-space-size=256" not in args512
+
+    # Zero disables/omits the flag
+    monkeypatch.setenv("CHROMIUM_MAX_OLD_SPACE_SIZE_MB", "0")
+    args0 = get_default_chromium_args()
+    assert not any(a.startswith("--js-flags") for a in args0)
+
+
+def test_browser_navigator_media_route_interception():
+    """Verify BrowserNavigator registers route interception to abort media resources and allow others."""
+    mock_playwright = MagicMock()
+    mock_browser = MagicMock()
+    mock_context = MagicMock()
+    mock_page = MagicMock()
+
+    mock_playwright.chromium.launch.return_value = mock_browser
+    mock_browser.new_context.return_value = mock_context
+    mock_context.new_page.return_value = mock_page
+
+    mock_page.url = "https://example.com"
+    mock_page.title.return_value = "Example"
+    mock_page.viewport_size = {"width": 1280, "height": 800}
+    mock_page.evaluate.return_value = {"maxScrollY": 0}
+    mock_resp = MagicMock()
+    mock_resp.status = 200
+    mock_page.goto.return_value = mock_resp
+
+    with patch("navigation.navigator.sync_playwright") as mock_sp, \
+         patch("navigation.navigator.ScreenshotManager.save_screenshot", return_value="artifacts/test/before.png"), \
+         patch("navigation.navigator.DOMCapture.save_dom_snapshot", return_value="artifacts/test/dom.html"):
+
+        mock_sp.return_value.__enter__.return_value = mock_playwright
+        mock_sp.return_value.start.return_value = mock_playwright
+        nav = BrowserNavigator(block_media=True)
+        nav.navigate("https://example.com", "run_media_test")
+
+        # Verify page.route was registered with pattern "**/*"
+        mock_page.route.assert_called_once()
+        pattern, handler = mock_page.route.call_args[0]
+        assert pattern == "**/*"
+
+        # Test handler aborts on media
+        media_route = MagicMock()
+        media_route.request.resource_type = "media"
+        handler(media_route)
+        media_route.abort.assert_called_once()
+        media_route.continue_.assert_not_called()
+
+        # Test handler allows non-media resources (images, stylesheets, scripts, fonts, documents, xhr)
+        for res_type in ["image", "stylesheet", "script", "font", "document", "xhr"]:
+            other_route = MagicMock()
+            other_route.request.resource_type = res_type
+            handler(other_route)
+            other_route.continue_.assert_called_once()
+            other_route.abort.assert_not_called()
+
+
+def test_browser_navigator_block_media_disabled():
+    """Verify page.route is not called when block_media is explicitly disabled."""
+    mock_playwright = MagicMock()
+    mock_browser = MagicMock()
+    mock_context = MagicMock()
+    mock_page = MagicMock()
+
+    mock_playwright.chromium.launch.return_value = mock_browser
+    mock_browser.new_context.return_value = mock_context
+    mock_context.new_page.return_value = mock_page
+
+    mock_page.url = "https://example.com"
+    mock_page.title.return_value = "Example"
+    mock_page.viewport_size = {"width": 1280, "height": 800}
+    mock_page.evaluate.return_value = {"maxScrollY": 0}
+    mock_resp = MagicMock()
+    mock_resp.status = 200
+    mock_page.goto.return_value = mock_resp
+
+    with patch("navigation.navigator.sync_playwright") as mock_sp, \
+         patch("navigation.navigator.ScreenshotManager.save_screenshot", return_value="artifacts/test/before.png"), \
+         patch("navigation.navigator.DOMCapture.save_dom_snapshot", return_value="artifacts/test/dom.html"):
+
+        mock_sp.return_value.__enter__.return_value = mock_playwright
+        mock_sp.return_value.start.return_value = mock_playwright
+        nav = BrowserNavigator(block_media=False)
+        nav.navigate("https://example.com", "run_no_media_block")
+
+        # page.route must NOT be called when block_media is False
+        mock_page.route.assert_not_called()
 
 
 def test_browser_navigator_custom_launch_args():
@@ -222,15 +331,15 @@ def test_browser_reuse_across_viewports_in_context_manager(tmp_path):
 # =============================================================================
 
 def test_default_max_screenshot_height():
-    """Verify default maximum screenshot height is 4000px."""
-    assert DEFAULT_MAX_SCREENSHOT_HEIGHT == 4000
-    assert get_max_screenshot_height() == 4000
+    """Verify default maximum screenshot height is 2400px."""
+    assert DEFAULT_MAX_SCREENSHOT_HEIGHT == 2400
+    assert get_max_screenshot_height() == 2400
 
 
 def test_max_screenshot_height_env_override(monkeypatch):
     """Verify MAX_SCREENSHOT_HEIGHT env var overrides the default."""
-    monkeypatch.setenv("MAX_SCREENSHOT_HEIGHT", "2500")
-    assert get_max_screenshot_height() == 2500
+    monkeypatch.setenv("MAX_SCREENSHOT_HEIGHT", "1800")
+    assert get_max_screenshot_height() == 1800
 
     # 0 disables capping
     monkeypatch.setenv("MAX_SCREENSHOT_HEIGHT", "0")
@@ -238,7 +347,7 @@ def test_max_screenshot_height_env_override(monkeypatch):
 
     # Non-integer falls back to default
     monkeypatch.setenv("MAX_SCREENSHOT_HEIGHT", "invalid")
-    assert get_max_screenshot_height() == 4000
+    assert get_max_screenshot_height() == 2400
 
 
 def test_save_screenshot_normal_page_uses_full_page(tmp_path):
@@ -308,6 +417,40 @@ def test_save_screenshot_oversized_page_clips_height(tmp_path):
     assert len(calls) == 1
     assert "clip" in calls[0].kwargs
     assert calls[0].kwargs["clip"] == {"x": 0, "y": 0, "width": 1280, "height": 3000}
+    assert "full_page" not in calls[0].kwargs
+
+
+def test_save_screenshot_default_height_clips_at_2400(tmp_path):
+    """Verify page taller than 2400px clips to 2400px when max_height parameter is omitted."""
+    mock_page = MagicMock()
+    mock_page.url = "https://example.com/tall"
+    mock_page.title.return_value = "Tall Page"
+    mock_page.viewport_size = {"width": 1280, "height": 800}
+    # Page height is 3500px, which exceeds default max_height of 2400
+    mock_page.evaluate.return_value = 3500
+
+    def fake_screenshot(path, **kwargs):
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        # 1280x2400 header
+        header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x05\x00\x00\x00\x09\x60\x08\x06\x00\x00\x00"
+        p.write_bytes(header)
+
+    mock_page.screenshot.side_effect = fake_screenshot
+
+    out = ScreenshotManager.save_screenshot(
+        mock_page,
+        run_id="run_tall_default_2400",
+        artifact_root=str(tmp_path),
+        viewport="desktop",
+    )
+    assert Path(out).is_file()
+
+    # Verify page.screenshot was called with clip height=2400
+    calls = mock_page.screenshot.call_args_list
+    assert len(calls) == 1
+    assert "clip" in calls[0].kwargs
+    assert calls[0].kwargs["clip"] == {"x": 0, "y": 0, "width": 1280, "height": 2400}
     assert "full_page" not in calls[0].kwargs
 
 
